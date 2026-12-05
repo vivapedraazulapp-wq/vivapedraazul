@@ -33,8 +33,16 @@ function apenasAdmin(req, res, next) {
 }
 
 // --- ROTAS DE USUÁRIO ---
+// --- ROTAS DE USUÁRIO ---
 app.post('/api/cadastro', async (req, res) => {
-  const { nome, email, senha } = req.body;
+  const nome = req.body.nome?.trim();
+  const email = req.body.email?.trim().toLowerCase();
+  const senha = req.body.senha;
+
+  if (!nome || !email || !senha) {
+    return res.status(400).json({ erro: 'Preencha nome, e-mail e senha.' });
+  }
+
   try {
     const hash = await bcrypt.hash(senha, 10);
     const result = await pool.query(
@@ -43,12 +51,22 @@ app.post('/api/cadastro', async (req, res) => {
     );
     res.status(201).json(result.rows[0]);
   } catch (err) {
-    res.status(400).json({ erro: 'E-mail já cadastrado ou dados inválidos.' });
+    if (err.code === '23505') {
+      return res.status(400).json({ erro: 'E-mail já cadastrado.' });
+    }
+    console.error('Erro no cadastro:', err);
+    res.status(400).json({ erro: 'Dados inválidos no cadastro.' });
   }
 });
 
 app.post('/api/login', async (req, res) => {
-  const { email, senha } = req.body;
+  const email = req.body.email?.trim().toLowerCase();
+  const senha = req.body.senha;
+
+  if (!email || !senha) {
+    return res.status(400).json({ erro: 'Informe e-mail e senha.' });
+  }
+
   try {
     const result = await pool.query('SELECT * FROM usuarios WHERE email = $1', [email]);
     const usuario = result.rows[0];
@@ -68,6 +86,7 @@ app.post('/api/login', async (req, res) => {
       usuario: { id: usuario.id, nome: usuario.nome, tipo: usuario.tipo }
     });
   } catch (err) {
+    console.error('Erro no login:', err);
     res.status(500).json({ erro: 'Erro interno no servidor.' });
   }
 });
