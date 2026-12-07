@@ -8,7 +8,7 @@ require('dotenv').config();
 const app = express();
 app.use(cors());
 // Limite aumentado para suportar envio de imagens em Base64
-app.use(express.json({ limit: '10mb' }));
+app.use(express.json({ limit: '25mb' }));
 
 const JWT_SECRET = process.env.JWT_SECRET || 'chave_secreta_super_segura';
 
@@ -120,19 +120,47 @@ app.get('/api/eventos/hoje', autenticar, async (req, res) => {
 });
 
 // 3. Criar novo evento (Somente Admin)
+// 3. Criar novo evento (Somente Admin)
 app.post('/api/eventos', autenticar, apenasAdmin, async (req, res) => {
-  const { titulo, descricao, data_evento, horario, local, imagem_url } = req.body;
+  const {
+    titulo,
+    descricao,
+    data_evento,
+    horario,
+    local,
+    imagem_url,
+    instagram_url,
+    maps_url,
+    imagem_extra_1,
+    imagem_extra_2,
+    imagem_extra_3
+  } = req.body;
+
   try {
     const result = await pool.query(
-      `INSERT INTO eventos (titulo, descricao, data_evento, horario, local, imagem_url, criado_por)
-       VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
-      [titulo, descricao, data_evento, horario, local, imagem_url, req.usuario.id]
+      `INSERT INTO eventos (
+        titulo, descricao, data_evento, horario, local, imagem_url,
+        instagram_url, maps_url, imagem_extra_1, imagem_extra_2, imagem_extra_3, criado_por
+      )
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING *`,
+      [
+        titulo,
+        descricao,
+        data_evento,
+        horario,
+        local,
+        imagem_url,
+        instagram_url || null,
+        maps_url || null,
+        imagem_extra_1 || null,
+        imagem_extra_2 || null,
+        imagem_extra_3 || null,
+        req.usuario.id
+      ]
     );
     res.status(201).json(result.rows[0]);
   } catch (err) {
+    console.error('Erro ao publicar evento:', err);
     res.status(500).json({ erro: 'Erro ao publicar evento.' });
   }
 });
-
-const PORT = process.env.PORT || 3000;
-app.listen(PORT, () => console.log(`Servidor rodando na porta ${PORT}`));
