@@ -120,7 +120,6 @@ app.get('/api/eventos/hoje', autenticar, async (req, res) => {
 });
 
 // 3. Criar novo evento (Somente Admin)
-// 3. Criar novo evento (Somente Admin)
 app.post('/api/eventos', autenticar, apenasAdmin, async (req, res) => {
   const {
     titulo,
@@ -164,3 +163,6 @@ app.post('/api/eventos', autenticar, apenasAdmin, async (req, res) => {
     res.status(500).json({ erro: 'Erro ao publicar evento.' });
   }
 });
+
+const PORT = process.env.PORT || 3000;
+app.listen(PORT, () => console.log(`Servidor rodando na porta ${PORT}`));
