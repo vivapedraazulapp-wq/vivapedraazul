@@ -91,41 +91,67 @@ app.post('/api/login', async (req, res) => {
   }
 });
 
+
+
 // --- ROTAS DE EVENTOS ---
 
-// 1. Listar TODOS os eventos (Programação Geral)
+// 1. Listar TODOS os eventos ativos (sem repetir recorrentes!)
 app.get('/api/eventos', autenticar, async (req, res) => {
   try {
     const result = await pool.query(
-      'SELECT * FROM eventos WHERE data_evento >= (CURRENT_TIMESTAMP AT TIME ZONE \'America/Sao_Paulo\')::date ORDER BY data_evento ASC, horario ASC'
+      `SELECT * FROM eventos
+       WHERE recorrente = TRUE
+          OR data_evento >= (CURRENT_TIMESTAMP AT TIME ZONE 'America/Sao_Paulo')::date
+       ORDER BY recorrente DESC, data_evento ASC, horario ASC`
     );
     res.json(result.rows);
   } catch (err) {
+    console.error('Erro ao buscar eventos:', err);
     res.status(500).json({ erro: 'Erro ao buscar eventos.' });
   }
 });
 
-// 2. Listar APENAS eventos de HOJE (Aba Novidades de Hoje)
+// 2. Listar APENAS eventos de HOJE (data de hoje OU recorrente que abre hoje)
 app.get('/api/eventos/hoje', autenticar, async (req, res) => {
   try {
     const result = await pool.query(
-      `SELECT * FROM eventos 
-       WHERE data_evento = (CURRENT_TIMESTAMP AT TIME ZONE 'America/Sao_Paulo')::date 
+      `SELECT * FROM eventos
+       WHERE (recorrente = FALSE AND data_evento = (CURRENT_TIMESTAMP AT TIME ZONE 'America/Sao_Paulo')::date)
+          OR (
+            recorrente = TRUE
+            AND EXTRACT(DOW FROM (CURRENT_TIMESTAMP AT TIME ZONE 'America/Sao_Paulo'))::text = ANY(string_to_array(COALESCE(dias_semana, ''), ','))
+          )
        ORDER BY horario ASC`
     );
     res.json(result.rows);
   } catch (err) {
+    console.error('Erro ao filtrar novidades de hoje:', err);
     res.status(500).json({ erro: 'Erro ao filtrar novidades de hoje.' });
   }
 });
 
-// 3. Criar novo evento (Somente Admin)
+// 3. Listar TODOS para o Admin (para poder editar/excluir até os antigos)
+app.get('/api/admin/eventos', autenticar, apenasAdmin, async (req, res) => {
+  try {
+    const result = await pool.query(
+      'SELECT * FROM eventos ORDER BY id DESC'
+    );
+    res.json(result.rows);
+  } catch (err) {
+    res.status(500).json({ erro: 'Erro ao carregar eventos do admin.' });
+  }
+});
+
+// 4. Criar novo evento (Somente Admin)
 app.post('/api/eventos', autenticar, apenasAdmin, async (req, res) => {
   const {
     titulo,
     descricao,
     data_evento,
     horario,
+    horario_fim,
+    recorrente,
+    dias_semana,
     local,
     imagem_url,
     instagram_url,
@@ -138,15 +164,18 @@ app.post('/api/eventos', autenticar, apenasAdmin, async (req, res) => {
   try {
     const result = await pool.query(
       `INSERT INTO eventos (
-        titulo, descricao, data_evento, horario, local, imagem_url,
-        instagram_url, maps_url, imagem_extra_1, imagem_extra_2, imagem_extra_3, criado_por
+        titulo, descricao, data_evento, horario, horario_fim, recorrente, dias_semana,
+        local, imagem_url, instagram_url, maps_url, imagem_extra_1, imagem_extra_2, imagem_extra_3, criado_por
       )
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING *`,
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING *`,
       [
         titulo,
         descricao,
-        data_evento,
+        data_evento || null,
         horario,
+        horario_fim || null,
+        Boolean(recorrente),
+        recorrente ? (dias_semana || '') : null,
         local,
         imagem_url,
         instagram_url || null,
@@ -161,6 +190,86 @@ app.post('/api/eventos', autenticar, apenasAdmin, async (req, res) => {
   } catch (err) {
     console.error('Erro ao publicar evento:', err);
     res.status(500).json({ erro: 'Erro ao publicar evento.' });
+  }
+});
+
+// 5. Editar evento existente (Somente Admin)
+app.put('/api/eventos/:id', autenticar, apenasAdmin, async (req, res) => {
+  const { id } = req.params;
+  const {
+    titulo,
+    descricao,
+    data_evento,
+    horario,
+    horario_fim,
+    recorrente,
+    dias_semana,
+    local,
+    imagem_url,
+    instagram_url,
+    maps_url,
+    imagem_extra_1,
+    imagem_extra_2,
+    imagem_extra_3
+  } = req.body;
+
+  try {
+    const atual = await pool.query('SELECT * FROM eventos WHERE id = $1', [id]);
+    if (atual.rows.length === 0) {
+      return res.status(404).json({ erro: 'Evento não encontrado.' });
+    }
+    const antigo = atual.rows[0];
+
+    const result = await pool.query(
+      `UPDATE eventos SET
+        titulo = $1,
+        descricao = $2,
+        data_evento = $3,
+        horario = $4,
+        horario_fim = $5,
+        recorrente = $6,
+        dias_semana = $7,
+        local = $8,
+        imagem_url = $9,
+        instagram_url = $10,
+        maps_url = $11,
+        imagem_extra_1 = $12,
+        imagem_extra_2 = $13,
+        imagem_extra_3 = $14
+       WHERE id = $15 RETURNING *`,
+      [
+        titulo,
+        descricao,
+        data_evento || null,
+        horario,
+        horario_fim || null,
+        Boolean(recorrente),
+        recorrente ? (dias_semana || '') : null,
+        local,
+        imagem_url || antigo.imagem_url,
+        instagram_url || null,
+        maps_url || null,
+        imagem_extra_1 !== undefined ? imagem_extra_1 : antigo.imagem_extra_1,
+        imagem_extra_2 !== undefined ? imagem_extra_2 : antigo.imagem_extra_2,
+        imagem_extra_3 !== undefined ? imagem_extra_3 : antigo.imagem_extra_3,
+        id
+      ]
+    );
+    res.json(result.rows[0]);
+  } catch (err) {
+    console.error('Erro ao editar evento:', err);
+    res.status(500).json({ erro: 'Erro ao editar evento.' });
+  }
+});
+
+// 6. Excluir evento (Somente Admin)
+app.delete('/api/eventos/:id', autenticar, apenasAdmin, async (req, res) => {
+  try {
+    await pool.query('DELETE FROM eventos WHERE id = $1', [req.params.id]);
+    res.json({ mensagem: 'Evento excluído com sucesso.' });
+  } catch (err) {
+    console.error('Erro ao excluir evento:', err);
+    res.status(500).json({ erro: 'Erro ao excluir evento.' });
   }
 });
 
