@@ -272,6 +272,102 @@ app.delete('/api/eventos/:id', autenticar, apenasAdmin, async (req, res) => {
     res.status(500).json({ erro: 'Erro ao excluir evento.' });
   }
 });
+// --- ROTAS DE USUÁRIOS (SOMENTE ADMIN) ---
+
+// 1. Listar todos os usuários (sem expor senha)
+app.get('/api/admin/usuarios', autenticar, apenasAdmin, async (req, res) => {
+  try {
+    const result = await pool.query(
+      'SELECT id, nome, email, tipo FROM usuarios ORDER BY id DESC'
+    );
+    res.json(result.rows);
+  } catch (err) {
+    console.error('Erro ao buscar usuários:', err);
+    res.status(500).json({ erro: 'Erro ao buscar usuários.' });
+  }
+});
+
+// 2. Editar nome, e-mail, cargo e (opcionalmente) senha
+app.put('/api/admin/usuarios/:id', autenticar, apenasAdmin, async (req, res) => {
+  const { id } = req.params;
+  const nome = req.body.nome?.trim();
+  const email = req.body.email?.trim().toLowerCase();
+  const tipo = req.body.tipo;
+  const senha = req.body.senha;
+
+  if (!nome || !email || !['admin', 'turista'].includes(tipo)) {
+    return res.status(400).json({ erro: 'Dados inválidos para atualização.' });
+  }
+
+  if (Number(req.usuario.id) === Number(id) && tipo !== 'admin') {
+    return res.status(400).json({ erro: 'Você não pode remover o seu próprio cargo de admin.' });
+  }
+
+  try {
+    const emailExiste = await pool.query(
+      'SELECT id FROM usuarios WHERE LOWER(email) = $1 AND id <> $2',
+      [email, id]
+    );
+    if (emailExiste.rows.length > 0) {
+      return res.status(400).json({ erro: 'E-mail já cadastrado por outro usuário.' });
+    }
+
+    let result;
+    if (senha && senha.trim().length > 0) {
+      if (senha.trim().length < 6) {
+        return res.status(400).json({ erro: 'A nova senha deve ter pelo menos 6 caracteres.' });
+      }
+      const hash = await bcrypt.hash(senha.trim(), 10);
+      result = await pool.query(
+        `UPDATE usuarios
+         SET nome = $1, email = $2, tipo = $3, senha = $4
+         WHERE id = $5
+         RETURNING id, nome, email, tipo`,
+        [nome, email, tipo, hash, id]
+      );
+    } else {
+      result = await pool.query(
+        `UPDATE usuarios
+         SET nome = $1, email = $2, tipo = $3
+         WHERE id = $4
+         RETURNING id, nome, email, tipo`,
+        [nome, email, tipo, id]
+      );
+    }
+
+    if (result.rows.length === 0) {
+      return res.status(404).json({ erro: 'Usuário não encontrado.' });
+    }
+
+    res.json(result.rows[0]);
+  } catch (err) {
+    console.error('Erro ao atualizar usuário:', err);
+    res.status(500).json({ erro: 'Erro ao atualizar usuário.' });
+  }
+});
+
+// 3. Excluir usuário
+app.delete('/api/admin/usuarios/:id', autenticar, apenasAdmin, async (req, res) => {
+  const { id } = req.params;
+
+  if (Number(req.usuario.id) === Number(id)) {
+    return res.status(400).json({ erro: 'Você não pode excluir a própria conta logada.' });
+  }
+
+  try {
+    const result = await pool.query(
+      'DELETE FROM usuarios WHERE id = $1 RETURNING id',
+      [id]
+    );
+    if (result.rows.length === 0) {
+      return res.status(404).json({ erro: 'Usuário não encontrado.' });
+    }
+    res.json({ mensagem: 'Usuário excluído com sucesso.' });
+  } catch (err) {
+    console.error('Erro ao excluir usuário:', err);
+    res.status(500).json({ erro: 'Erro ao excluir usuário.' });
+  }
+});
 
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => console.log(`Servidor rodando na porta ${PORT}`));
